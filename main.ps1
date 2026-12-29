@@ -49,7 +49,7 @@ function Setting($s, $k, $def) {
     if ($s -and $s.ContainsKey($k) -and $null -ne $s[$k]) { return $s[$k] }
     return $def
 }
-function On($s, $k) { return [bool](Setting $s $k $true) }
+function On($s, $k) { return [bool](Setting $s $k $false) }
 
 function Account-File { Join-Path $Data 'account.json' }
 function Account-Load { return Read-JsonMap (Account-File) }
@@ -57,8 +57,55 @@ function Account-Save($a) {
     [IO.File]::WriteAllText((Account-File), ($a | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $false))
 }
 
-$st = State
-$view = if ($st['view']) { [string]$st['view'] } else { 'home' }
+# Portside 2.10+ draws the plugin.json "settings" array in its own Plugins settings page and hands the
+# chosen values to each run as JSON in PORTSIDE_SETTINGS. Older hosts do not set it; the plugin then
+# keeps its own row-based settings view and state.json switches as before.
+$script:DefaultSettings = @{
+    show_friends = $true
+    show_games   = $true
+    online_only  = $false
+    focus_window = $true
+    sort         = 'status'
+}
+
+function Parse-SettingsJson([string]$json) {
+    if (-not $json) { return $null }
+    try {
+        $o = $json | ConvertFrom-Json
+        $h = @{}
+        if ($o) { foreach ($p in $o.PSObject.Properties) { $h[$p.Name] = $p.Value } }
+        return $h
+    } catch { return $null }
+}
+
+# Effective settings: plugin defaults, overridden by the host's PORTSIDE_SETTINGS when present, else by
+# the old state.json values. "sort" is normalised to status/name (old state used Chinese labels).
+function Merge-Settings($hostMap, $saved) {
+    $eff = @{}
+    foreach ($k in $script:DefaultSettings.Keys) { $eff[$k] = $script:DefaultSettings[$k] }
+    if ($null -ne $hostMap) {
+        foreach ($k in $script:DefaultSettings.Keys) {
+            if ($hostMap.ContainsKey($k) -and $null -ne $hostMap[$k]) { $eff[$k] = $hostMap[$k] }
+        }
+    } elseif ($saved) {
+        foreach ($k in $script:DefaultSettings.Keys) {
+            if ($saved.ContainsKey($k) -and $null -ne $saved[$k]) { $eff[$k] = $saved[$k] }
+        }
+    }
+    foreach ($k in @('show_friends', 'show_games', 'online_only', 'focus_window')) { $eff[$k] = [bool]$eff[$k] }
+    $sort = [string]$eff['sort']
+    if ($sort -eq '名字优先') { $sort = 'name' } elseif ($sort -eq '状态优先') { $sort = 'status' }
+    if ($sort -ne 'name' -and $sort -ne 'status') { $sort = 'status' }
+    $eff['sort'] = $sort
+    return $eff
+}
+
+$script:HostSettings = Parse-SettingsJson $env:PORTSIDE_SETTINGS
+$script:HasHostSettings = ($null -ne $script:HostSettings)
+
+$saved = State
+$st = Merge-Settings $script:HostSettings $saved
+$view = if ($saved['view']) { [string]$saved['view'] } else { 'home' }
 
 # ---------------------------------------------------------------- arguments
 #
@@ -541,13 +588,17 @@ function Refresh-Persona($acct) {
     }
 }
 
+# The in-plugin "settings" view becomes "account & sync" when the host already draws the feature toggles.
+function Settings-Name { if ($script:HasHostSettings) { return '账号与同步' } else { return '设置' } }
+function Settings-NavRow { return (Row (Settings-Name) $null $null 'E713' $null @('view', 'settings') 'v_settings') }
+
 function Friends-View($s) {
     $rows = @()
     $acct = Account-Load
     Refresh-Persona $acct
     if (-not $acct['api_key'] -or -not $acct['steamid']) {
         $rows += Row '还没有连接 Steam' '点一下登录' 'gray.png' $null $null @('login')
-        $rows += Row '设置' $null $null 'E713' $null @('view', 'settings')
+        $rows += Settings-NavRow
         return $rows
     }
     # The friend id list comes from GetFriendList (written by "同步好友列表"), but if the user has not
@@ -565,7 +616,7 @@ function Friends-View($s) {
 
     if ($players.Count -gt 0) {
         $onlineOnly = On $s 'online_only'
-        $byName = ((Setting $s 'sort' '状态优先') -eq '名字优先')
+        $byName = ((Setting $s 'sort' 'status') -eq 'name')
         if ($onlineOnly) { $players = @($players | Where-Object { [int]$_.personastate -ne 0 }) }
         if ($byName) {
             $sorted = $players | Sort-Object @{ Expression = { [int]$_.personastate -eq 0 } }, @{ Expression = { [string]$_.personaname } }
@@ -596,7 +647,7 @@ function Friends-View($s) {
         }
     }
     $rows += Row '本机游戏' $null $null 'E7FC' $null @('view', 'games')
-    $rows += Row '设置' $null $null 'E713' $null @('view', 'settings')
+    $rows += Settings-NavRow
     return $rows
 }
 
@@ -635,20 +686,26 @@ function Games-View($s) {
         }
     }
     $rows += Row '好友列表' $null $null 'E774' $null @('view', 'friends')
-    $rows += Row '设置' $null $null 'E713' $null @('view', 'settings')
+    $rows += Settings-NavRow
     return $rows
 }
 
 function Settings-View($s) {
     $rows = @()
-    $rows += Row '好友列表' $null $null $null
-    $rows += Row '显示好友列表' $(if (On $s 'show_friends') { '开' } else { '关' }) $(if (On $s 'show_friends') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'show_friends', $(if (On $s 'show_friends') { 'off' } else { 'on' })) 'set_show_friends'
-    $rows += Row '只显示在线好友' $(if (On $s 'online_only') { '开' } else { '关' }) $(if (On $s 'online_only') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'online_only', $(if (On $s 'online_only') { 'off' } else { 'on' })) 'set_online_only'
-    $rows += Row '好友列表排序' ([string](Setting $s 'sort' '状态优先')) $null 'E8CB' $null @('set', 'sort', $(if ((Setting $s 'sort' '状态优先') -eq '状态优先') { '名字优先' } else { '状态优先' })) 'set_sort'
+    if (-not $script:HasHostSettings) {
+        # Older hosts: the toggles live here because they do not read plugin.json "settings".
+        $rows += Row '好友列表' $null $null $null
+        $rows += Row '显示好友列表' $(if (On $s 'show_friends') { '开' } else { '关' }) $(if (On $s 'show_friends') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'show_friends', $(if (On $s 'show_friends') { 'off' } else { 'on' })) 'set_show_friends'
+        $rows += Row '只显示在线好友' $(if (On $s 'online_only') { '开' } else { '关' }) $(if (On $s 'online_only') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'online_only', $(if (On $s 'online_only') { 'off' } else { 'on' })) 'set_online_only'
+        $sortNow = [string](Setting $s 'sort' 'status')
+        $rows += Row '好友列表排序' $(if ($sortNow -eq 'name') { '名字优先' } else { '状态优先' }) $null 'E8CB' $null @('set', 'sort', $(if ($sortNow -eq 'name') { 'status' } else { 'name' })) 'set_sort'
 
-    $rows += Row '本机游戏' $null $null $null
-    $rows += Row '显示本机游戏' $(if (On $s 'show_games') { '开' } else { '关' }) $(if (On $s 'show_games') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'show_games', $(if (On $s 'show_games') { 'off' } else { 'on' })) 'set_show_games'
-    $rows += Row '点游戏时跳到窗口' $(if (On $s 'focus_window') { '开' } else { '关' }) $(if (On $s 'focus_window') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'focus_window', $(if (On $s 'focus_window') { 'off' } else { 'on' })) 'set_focus'
+        $rows += Row '本机游戏' $null $null $null
+        $rows += Row '显示本机游戏' $(if (On $s 'show_games') { '开' } else { '关' }) $(if (On $s 'show_games') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'show_games', $(if (On $s 'show_games') { 'off' } else { 'on' })) 'set_show_games'
+        $rows += Row '点游戏时跳到窗口' $(if (On $s 'focus_window') { '开' } else { '关' }) $(if (On $s 'focus_window') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'focus_window', $(if (On $s 'focus_window') { 'off' } else { 'on' })) 'set_focus'
+    } else {
+        $rows += Row '功能开关' 'EdgeDock 设置 → 插件 → SteamDock · 设置' $null 'E713'
+    }
 
     $rows += Row 'Steam 账号' $null $null $null
     $acct = Account-Load
@@ -669,7 +726,6 @@ function Settings-View($s) {
 
     $rows += Row '提示' $null $null $null
     $rows += Row '点好友打开聊天' '走 Steam 好友聊天窗口' $null 'E8F2'
-    $rows += Row '刷新间隔' '改 plugin.json 的 refresh' $null 'E916'
     $rows += Row '返回' $null $null 'E72B' $null @('view', 'home') 'back'
     return $rows
 }
@@ -679,8 +735,11 @@ function Home-View($s) {
     # the first row is the entry point to the two lists; EdgeDock has no tabs of its own for plugins
     if (On $s 'show_games') { $rows += Row '本机游戏' '点击查看' $null 'E7FC' $null @('view', 'games') 'v_games' }
     if (On $s 'show_friends') { $rows += Row '好友' '点击查看' $null 'E774' $null @('view', 'friends') 'v_friends' }
-    if (-not (On $s 'show_games') -and -not (On $s 'show_friends')) { $rows += Row '清单都关掉了' '在设置里打开' $null 'E713' $null @('view', 'settings') 'v_none' }
-    $rows += Row '设置' $null $null 'E713' $null @('view', 'settings') 'v_settings'
+    if (-not (On $s 'show_games') -and -not (On $s 'show_friends')) {
+        if ($script:HasHostSettings) { $rows += Row '清单都关掉了' '在 EdgeDock 的插件设置里打开' $null 'E713' $null $null 'v_none' }
+        else { $rows += Row '清单都关掉了' '在设置里打开' $null 'E713' $null @('view', 'settings') 'v_none' }
+    }
+    $rows += Settings-NavRow
     return $rows
 }
 
@@ -690,14 +749,16 @@ if (-not $script:LoadOnly) {
 switch ($act) {
     'view' {
         $v = if ($p1) { $p1 } else { 'home' }
-        $st['view'] = $v; Save-State $st
+        $saved['view'] = $v; Save-State $saved
         $view = $v
     }
     'set' {
+        # legacy path only (hosts without PORTSIDE_SETTINGS); native settings are saved by EdgeDock itself
         if ($p1) {
             $val = $p2
             if ($val -eq 'on') { $val = $true } elseif ($val -eq 'off') { $val = $false }
-            $st[$p1] = $val; Save-State $st
+            $saved[$p1] = $val; Save-State $saved
+            $st = Merge-Settings $null $saved
         }
         $view = 'settings'
     }

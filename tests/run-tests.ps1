@@ -90,6 +90,29 @@ Check 'appmanifest: csgo marked running' (($games['730'].Flags -band 4) -ne 0)
 $pj = Get-Content (Join-Path $Root 'plugin.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 Check 'plugin.json icon file exists' ($pj.icon -and (Test-Path (Join-Path $Root $pj.icon))) "icon=[$($pj.icon)]"
 
+# plugin.json "settings" must follow Portside's schema (PluginSet.cs Want.Read) and match what main.ps1 reads.
+Check 'plugin.json declares settings' ($pj.settings -and $pj.settings.Count -ge 5)
+$badSetting = $null
+foreach ($w in $pj.settings) {
+    if ($w.key -notmatch '^[A-Za-z][A-Za-z0-9_]{0,40}$') { $badSetting = "key=$($w.key)" }
+    if ($w.type -notin @('switch','number','choice','text','list')) { $badSetting = "type=$($w.type)" }
+    if ($w.key -and -not $script:DefaultSettings.ContainsKey($w.key)) { $badSetting = "unused key=$($w.key)" }
+}
+Check 'plugin.json settings match main.ps1 defaults' (-not $badSetting) "$badSetting"
+Check 'plugin.json has the show_friends switch' (@($pj.settings | Where-Object { $_.key -eq 'show_friends' -and $_.type -eq 'switch' }).Count -eq 1)
+$sortWant = $pj.settings | Where-Object { $_.key -eq 'sort' }
+Check 'plugin.json sort choice has status/name' ($sortWant.type -eq 'choice' -and @($sortWant.options | ForEach-Object { $_.value }) -join ',' -eq 'status,name')
+
+# Effective settings: host env values win; without a host the old state.json values still apply.
+$def = Merge-Settings $null $null
+Check 'settings defaults: online_only off' ($def['online_only'] -eq $false)
+Check 'settings defaults: sort status' ($def['sort'] -eq 'status')
+$hostMap = Parse-SettingsJson '{"show_games":false,"sort":"name","online_only":true}'
+$eff = Merge-Settings $hostMap $null
+Check 'settings from PORTSIDE_SETTINGS' ($eff['show_games'] -eq $false -and $eff['sort'] -eq 'name' -and $eff['online_only'] -eq $true -and $eff['show_friends'] -eq $true) "got=$($eff['show_games']),$($eff['sort'])"
+$legacy = Merge-Settings $null @{ sort = '名字优先'; show_friends = $false }
+Check 'settings from old state.json' ($legacy['sort'] -eq 'name' -and $legacy['show_friends'] -eq $false) "got=$($legacy['sort'])"
+
 # EdgeDock resolves a row's icon relative to the plugin folder (Plugins.cs Inside(dir, name)).
 $ri = Row 'x' 's' 'green.png'
 Check 'row icon is a path inside the plugin folder' ($ri.icon -eq 'icons/green.png') "got=[$($ri.icon)]"

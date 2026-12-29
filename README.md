@@ -17,14 +17,18 @@ EdgeDock / Portside 的 Steam 插件：一个「格子」里看两件事。
 | 紫 | 资料私密 |
 | 蓝 | 本机正在运行的游戏 |
 
-再加一个自己的**设置视图**：好友列表开关、只显示在线、排序、本机游戏开关、点击行为、账号连接与断开。
+设置直接写在 `plugin.json` 的 `settings` 里，由 EdgeDock 的「设置 → 插件 → SteamDock · 设置」自动画出来：
+显示好友列表、只显示在线、好友排序（状态优先 / 名字优先）、显示本机游戏、点游戏时切到窗口。
+位置、刷新间隔、最多显示几行由 EdgeDock 自己提供；Steam 账号连接、断开和同步好友列表则在面板的
+「账号与同步」里（旧版 EdgeDock 没有原生插件设置时，插件会回退到自带的开关视图）。
 
 ## 安装
 
 1. 下载 Releases 里的 `steamdock.zip`，在 EdgeDock 的「设置 → 插件 → 从压缩包安装…」里选中它；
    或者把整个 `steamdock` 文件夹放进插件文件夹（设置 → 插件 → 打开插件文件夹）。
 2. 回到「设置 → 插件」，点「重新读取」，打开 **SteamDock**。
-3. 打开后第一行是入口：`本机游戏` / `好友` / `设置`。点进去就是对应的列表，设置里改完立即生效。
+3. 打开后第一行是入口：`本机游戏` / `好友` / `账号与同步`。功能开关在 EdgeDock 的
+   「设置 → 插件 → SteamDock · 设置」里，改完插件会立刻重新运行。
 
 `plugin.json` 的 `refresh` 是 60 秒；面板收起时不运行，展开时会重新跑一次。
 
@@ -47,7 +51,7 @@ EdgeDock / Portside 的 Steam 插件：一个「格子」里看两件事。
 
 ### 只想要本机游戏、不想连 Steam
 
-在设置里关掉「显示好友列表」即可，本机游戏部分完全不联网。
+在 EdgeDock 的「设置 → 插件 → SteamDock · 设置」里关掉「显示好友列表」即可，本机游戏部分完全不联网。
 
 ## 数据放在哪
 
@@ -55,7 +59,7 @@ EdgeDock / Portside 的 Steam 插件：一个「格子」里看两件事。
 
 | 文件 | 内容 |
 | --- | --- |
-| `state.json` | 当前视图与各项设置 |
+| `state.json` | 当前视图（旧版 EdgeDock 下还有开关设置） |
 | `account.json` | SteamID、API Key（来自 `secrets.json` 或登录） |
 | `friends.json` | 好友 SteamID 列表（点「同步好友列表」后写入） |
 
@@ -63,18 +67,20 @@ EdgeDock / Portside 的 Steam 插件：一个「格子」里看两件事。
 
 | 行 | 动作 |
 | --- | --- |
-| 正在运行的游戏（有窗口） | 把该窗口切到最前；找不到窗口就改用 `steam://rungameid/<id>` |
+| 正在运行的游戏（有窗口） | 把该窗口切到最前；找不到窗口时按进程 ID 再找一次 |
 | 好友 | 打开 `steam://friends/message/<steamid>`，进入 Steam 好友聊天 |
-| 设置里的开关 | 立即翻转并重画设置视图 |
+| 「点游戏时切到窗口」关闭时 | 用 `steam://rungameid/<id>` 交给 Steam 打开 |
+| EdgeDock 插件设置里的开关 / 排序 | 由 EdgeDock 保存并通过 `PORTSIDE_SETTINGS` 传给插件，立即重画 |
 | 「连接 Steam 账号」 | 在默认浏览器打开 Steam 登录页，回调写回 SteamID |
 
 ## 开发与测试
 
 - `main.ps1` 是唯一入口，EdgeDock 用 `powershell.exe -File main.ps1 <参数>` 调用，一行参数就是一次「点击」。
+- 原生设置：`plugin.json` 的 `settings` 数组（switch / choice 等），值在环境变量 `PORTSIDE_SETTINGS`
+  里以 JSON 传入；没有这个变量时回落到 `state.json` 和插件自己的开关视图（旧版 EdgeDock）。
 - `win.ps1` 是窗口枚举/聚焦的 User32 封装（`Focus` 用 AttachThreadInput 兜底，非前台进程也能切窗口），`main.ps1 focus` 同步切窗口，`listener.ps1` 是登录回调。
 - `icons/*.png` 是状态圆点，`icons.ps1` 可以重新生成。
-- 语法与解析器测试：`powershell -ExecutionPolicy Bypass -File tests
-un-tests.ps1`（不需要真的装 Steam，
+- 语法与解析器测试：`powershell -ExecutionPolicy Bypass -File tests\run-tests.ps1`（不需要真的装 Steam，
   测试会自己造一棵假 Steam 目录）。
 
 ## 已知限制

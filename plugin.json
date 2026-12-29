@@ -2,11 +2,57 @@
   "id": "steamdock",
   "name": "SteamDock",
   "author": "AsaMitaka2007",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "本机正在玩的 Steam 游戏和好友在线状态。点游戏跳到窗口，点好友打开聊天。",
   "glyph": "E7FC",
   "run": "main.ps1",
   "refresh": 60,
   "win7": false,
-  "icon": "icon.png"
+  "icon": "icon.png",
+  "settings": [
+    {
+      "key": "show_friends",
+      "type": "switch",
+      "name": "显示好友列表",
+      "note": "关掉后只看本机游戏，不连 Steam 网络。",
+      "default": true
+    },
+    {
+      "key": "online_only",
+      "type": "switch",
+      "name": "只显示在线好友",
+      "note": "关掉后离线好友也会列出来（灰点）。",
+      "default": false
+    },
+    {
+      "key": "sort",
+      "type": "choice",
+      "name": "好友排序",
+      "options": [
+        {
+          "value": "status",
+          "name": "状态优先"
+        },
+        {
+          "value": "name",
+          "name": "名字优先"
+        }
+      ],
+      "default": "status"
+    },
+    {
+      "key": "show_games",
+      "type": "switch",
+      "name": "显示本机游戏",
+      "note": "在面板里显示正在运行的 Steam 游戏。",
+      "default": true
+    },
+    {
+      "key": "focus_window",
+      "type": "switch",
+      "name": "点游戏时切到窗口",
+      "note": "关掉后点击运行中的游戏改用 Steam 打开。",
+      "default": true
+    }
+  ]
 }
