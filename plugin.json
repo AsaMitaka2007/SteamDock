@@ -1,0 +1,11 @@
+{
+  "id": "steamdock",
+  "name": "SteamDock",
+  "author": "AsaMitaka2007",
+  "version": "1.0.0",
+  "description": "本机正在玩的 Steam 游戏和好友在线状态。点游戏跳到窗口，点好友打开聊天。",
+  "glyph": "E7FC",
+  "run": "main.ps1",
+  "refresh": 60,
+  "win7": false
+}

@@ -1,0 +1,132 @@
+﻿# Parser checks for SteamDock, run while developing:  powershell -File tests\run-tests.ps1
+# EdgeDock never runs this file. Everything it needs is in a fake Steam tree under the temp folder,
+# so it does not touch the real Steam data of the machine it runs on.
+param([string]$Root = '')
+if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }
+$ErrorActionPreference = 'Stop'
+
+$fake = Join-Path $env:TEMP 'steamdock-fixture'
+Remove-Item -Recurse -Force $fake -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path (Join-Path $fake 'config'), (Join-Path $fake 'steamapps') | Out-Null
+
+function W($path, $text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
+
+W (Join-Path $fake 'config\loginusers.vdf') @"
+"users"
+{
+	"76561198000000001"
+	{
+		"AccountName"		"testuser"
+		"PersonaName"		"测试用户"
+		"MostRecent"		"1"
+	}
+	"76561198000000002"
+	{
+		"PersonaName"		"friend2"
+	}
+}
+"@
+
+W (Join-Path $fake 'steamapps\libraryfolders.vdf') @"
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"$($fake -replace '\\','\\\\')"
+	}
+}
+"@
+
+W (Join-Path $fake 'steamapps\appmanifest_730.acf') @"
+"AppState"
+{
+	"appid"		"730"
+	"name"		"Counter-Strike 2"
+	"StateFlags"		"4"
+	"installdir"		"csgo"
+}
+"@
+W (Join-Path $fake 'steamapps\appmanifest_105600.acf') @"
+"AppState"
+{
+	"appid"		"105600"
+	"name"		"Terraria"
+	"StateFlags"		"6"
+	"installdir"		"Terraria"
+}
+"@
+
+# Point the parser at the fake tree. The functions read $env:SD_STEAM_TEST for their root when it is set.
+$env:SD_STEAM_TEST = $fake
+$env:PORTSIDE_DATA = Join-Path $fake 'data'
+$fail = 0; $pass = 0
+function Check($name, $cond, $detail = '') {
+    if ($cond) { $script:pass++; Write-Host "  pass  $name" -ForegroundColor Green }
+    else {
+        $script:fail++
+        $val = "$cond"
+        if (-not $detail) { $detail = "value=[$val]" }
+        Write-Host "  FAIL  $name  $detail" -ForegroundColor Red
+    }
+}
+
+. (Join-Path $Root 'main.ps1') -Cmd __lib
+
+# --- parsers ------------------------------------------------------------------
+$loc = @(Local-Accounts)
+Check 'loginusers: two accounts' ($loc.Count -eq 2)
+Check 'loginusers: steamid parsed' ($loc[0].SteamId -eq '76561198000000001')
+Check 'loginusers: persona name' ($loc[0].Name -eq '测试用户')
+
+$libs = @(Library-Folders)
+Check 'library folders: fake root' ($libs.Count -ge 1)
+
+$games = Installed-Games
+Check 'appmanifest: csgo installed' ($games.ContainsKey('730'))
+Check 'appmanifest: terraria installed' ($games.ContainsKey('105600'))
+Check 'appmanifest: terraria running too' (($games['105600'].Flags -band 4) -ne 0)
+Check 'appmanifest: csgo marked running' (($games['730'].Flags -band 4) -ne 0)
+
+# EdgeDock resolves a row's icon relative to the plugin folder (Plugins.cs Inside(dir, name)).
+$ri = Row 'x' 's' 'green.png'
+Check 'row icon is a path inside the plugin folder' ($ri.icon -eq 'icons/green.png') "got=[$($ri.icon)]"
+$ri2 = Row 'x' 's' 'no-such-icon.png'
+Check 'row icon missing -> no icon field' (-not $ri2.icon) "got=[$($ri2.icon)]"
+
+$names = [hashtable]::new()
+$run = @(Get-RunningGames)
+Check 'running games: no stale entry without a process' ($run.Count -eq 0) "got $($run.Count): $($run | ForEach-Object { $_.Name })"
+
+# --- status mapping -----------------------------------------------------------
+Check 'status: offline' ((Status-Key ([pscustomobject]@{ personastate = 0 })) -eq 'gray')
+Check 'status: online' ((Status-Key ([pscustomobject]@{ personastate = 1 })) -eq 'green')
+Check 'status: in game' ((Status-Key ([pscustomobject]@{ personastate = 1; gameid = '730' })) -eq 'lgreen')
+Check 'status: busy' ((Status-Key ([pscustomobject]@{ personastate = 2 })) -eq 'red')
+Check 'status: away' ((Status-Key ([pscustomobject]@{ personastate = 3 })) -eq 'yellow')
+Check 'status: snooze' ((Status-Key ([pscustomobject]@{ personastate = 4 })) -eq 'yellow')
+Check 'status text: in game' ((Status-Text ([pscustomobject]@{ personastate = 1; gameid = '730' })) -eq '游戏中')
+$pt0 = Playing-Text ([pscustomobject]@{ gameid = '730'; gameextrainfo = 'CS2' })
+Check 'playing text: from gameextrainfo' ($pt0 -eq 'CS2') ("got=[$pt0]")
+$pt = Playing-Text ([pscustomobject]@{ gameid = '730' })
+Check 'playing text: from installed name' ($pt -eq 'Counter-Strike 2') ("got=[$pt]")
+Check 'ago: minutes' ((Ago ([long][DateTimeOffset]::UtcNow.AddMinutes(-5).ToUnixTimeSeconds())) -eq '5 分钟前')
+
+# --- OAuth callback save ------------------------------------------------------
+# listener.ps1 is a long running process; run it briefly in the background and hit its callback.
+$port = 27971
+$lp = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Root 'listener.ps1'),
+    '-Port', "$port", '-DataDir', $env:PORTSIDE_DATA)
+Start-Sleep -Milliseconds 1500
+try {
+    $u = "http://127.0.0.1:$port/callback?openid.mode=id_res&openid.claimed_id=https://steamcommunity.com/openid/id/76561198000000001"
+    $r = Invoke-WebRequest -Uri $u -UseBasicParsing -TimeoutSec 8
+    Check 'listener: answers the browser' ($r.StatusCode -eq 200)
+    $acc = [IO.File]::ReadAllText((Join-Path $env:PORTSIDE_DATA 'account.json')) | ConvertFrom-Json
+    Check 'listener: steamid saved' ($acc.steamid -eq '76561198000000001')
+} catch { Check 'listener: callback handled' $false $_.Exception.Message }
+finally { try { Stop-Process -Id $lp.Id -Force -ErrorAction SilentlyContinue } catch { } }
+
+Write-Host ""
+Write-Host "$pass passed, $fail failed"
+if ($fail -gt 0) { exit 1 }
