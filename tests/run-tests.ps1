@@ -87,6 +87,9 @@ Check 'appmanifest: terraria installed' ($games.ContainsKey('105600'))
 Check 'appmanifest: terraria running too' (($games['105600'].Flags -band 4) -ne 0)
 Check 'appmanifest: csgo marked running' (($games['730'].Flags -band 4) -ne 0)
 
+$pj = Get-Content (Join-Path $Root 'plugin.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+Check 'plugin.json icon file exists' ($pj.icon -and (Test-Path (Join-Path $Root $pj.icon))) "icon=[$($pj.icon)]"
+
 # EdgeDock resolves a row's icon relative to the plugin folder (Plugins.cs Inside(dir, name)).
 $ri = Row 'x' 's' 'green.png'
 Check 'row icon is a path inside the plugin folder' ($ri.icon -eq 'icons/green.png') "got=[$($ri.icon)]"
