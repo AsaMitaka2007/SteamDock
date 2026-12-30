@@ -585,7 +585,29 @@ $script:StatusColor = @{
     red    = 'red.png';    gray   = 'gray.png';   purple = 'purple.png'; blue = 'blue.png'
 }
 
-function Row($title, $sub = $null, $icon = $null, $glyph = $null, $open = $null, $run = $null, $key = $null) {
+# Text colour for a friend row, mirroring the dot: in game light green, online light blue, away amber,
+# do-not-disturb red, offline grey, private purple. Applied to the whole row (color) unless color_mode off.
+# Portside's Theme.Ink lightens/darkens a colour against the panel background so it stays readable.
+$script:StatusInk = @{
+    green  = '#57CBDE'   # online: light blue
+    lgreen = '#8BD450'   # in game: light green
+    yellow = '#E8B93F'   # away
+    red    = '#E5645C'   # do not disturb
+    gray   = '#8A8F98'   # offline
+    purple = '#B388FF'   # private
+    blue   = '#57CBDE'   # playing on this PC (own games use default text for now)
+}
+
+# Portside 2.12 accepts per-row text colours: "color" for title+sub, "title_color"/"sub_color" to
+# override one part. Values must be #RRGGBB; anything else is ignored by the host.
+function Tint-Valid([string]$hex) {
+    if (-not $hex) { return $null }
+    $h = $hex.Trim()
+    if ($h -match '^#[0-9a-fA-F]{6}$') { return $h }
+    return $null
+}
+
+function Row($title, $sub = $null, $icon = $null, $glyph = $null, $open = $null, $run = $null, $key = $null, $color = $null, $titleColor = $null, $subColor = $null) {
     $r = [ordered]@{ title = $title }
     if ($sub) { $r.sub = $sub }
     # EdgeDock resolves "icon" inside the plugin folder (Plugins.cs Inside(dir, name)), so the path must
@@ -599,6 +621,9 @@ function Row($title, $sub = $null, $icon = $null, $glyph = $null, $open = $null,
     if ($open) { $r.open = $open }
     if ($run) { $r.run = $run }
     if ($key) { $r.key = $key }
+    $c = Tint-Valid $color; if ($c) { $r.color = $c }
+    $tc = Tint-Valid $titleColor; if ($tc) { $r.title_color = $tc }
+    $sc = Tint-Valid $subColor; if ($sc) { $r.sub_color = $sc }
     return $r
 }
 
@@ -665,13 +690,14 @@ function Friends-View($s) {
         foreach ($p in $sorted) {
             $key = Status-Key $p
             $icon = if ($colored) { $script:StatusColor[$key] } else { 'gray.png' }
+            $ink = if ($colored) { $script:StatusInk[$key] } else { $null }
             $sub = Playing-Text $p
             if (-not $sub) { $sub = Status-Text $p }
             if ([int]$p.personastate -eq 0 -and $p.lastlogoff) { $sub = '离线 · ' + (Ago ([long]$p.lastlogoff)) }
             # colour first, and the state in words in the sub as well: the row is readable even if the
             # icon file cannot be loaded at all. Only "open" here - EdgeDock lets "run" win over "open",
             # so giving both made the click re-run the script instead of opening the chat window.
-            $rows += Row ([string]$p.personaname) $sub $icon $null "steam://friends/message/$($p.steamid)"
+            $rows += Row ([string]$p.personaname) $sub $icon $null "steam://friends/message/$($p.steamid)" $null $null $ink
         }
         if ($limit -gt 0 -and $total -gt $limit) {
             # lock glyph instead of a sentence: the count is capped in the Plugins settings page

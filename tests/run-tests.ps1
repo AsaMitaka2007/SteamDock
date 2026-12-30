@@ -89,6 +89,20 @@ Check 'appmanifest: csgo marked running' (($games['730'].Flags -band 4) -ne 0)
 
 $pj = Get-Content (Join-Path $Root 'plugin.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 Check 'plugin.json icon file exists' ($pj.icon -and (Test-Path (Join-Path $Root $pj.icon))) "icon=[$($pj.icon)]"
+Check 'plugin.json needs 2.12 for row colours' ($pj.needs -eq '2.12') "needs=[$($pj.needs)]"
+
+# Row colours (Portside 2.12): color / title_color / sub_color must be valid #RRGGBB and only emitted when
+# set; invalid values are dropped (the host ignores them anyway).
+$rc = Row 'x' 's' 'green.png' $null $null $null $null '#8BD450'
+Check 'Row color passes through' ($rc.color -eq '#8BD450') "got=[$($rc.color)]"
+$rcBad = Row 'x' 's' 'green.png' $null $null $null $null 'lgreen'
+Check 'Row invalid color dropped' (-not $rcBad.color) "got=[$($rcBad.color)]"
+$rcParts = Row 'x' 's' 'green.png' $null $null $null $null '#8BD450' '#57CBDE' '#8A8F98'
+Check 'Row title_color/sub_color pass through' ($rcParts.title_color -eq '#57CBDE' -and $rcParts.sub_color -eq '#8A8F98')
+$ink = $script:StatusInk
+Check 'StatusInk: online light blue' ($ink['green'] -eq '#57CBDE') "got=$($ink['green'])"
+Check 'StatusInk: in game light green' ($ink['lgreen'] -eq '#8BD450') "got=$($ink['lgreen'])"
+Check 'StatusInk: offline grey' ($ink['gray'] -eq '#8A8F98') "got=$($ink['gray'])"
 
 # plugin.json "settings" must follow Portside's schema (PluginSet.cs Want.Read) and match what main.ps1 reads.
 Check 'plugin.json declares settings' ($pj.settings -and $pj.settings.Count -ge 5)

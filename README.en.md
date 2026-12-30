@@ -30,7 +30,7 @@
 ## Features
 
 - **Steam games running on this PC** — read directly from the Steam client's local install files (`appmanifest_*.acf`, `libraryfolders.vdf`, `loginusers.vdf`), so they show up without any network access. Click a game to bring its window to the front; if the window is gone, Steam opens it.
-- **Friends list** — online / in game / away / do not disturb / offline / private, one row each, distinguished by coloured dots. Click a friend to open Steam chat.
+- **Friends list** — online / in game / away / do not disturb / offline / private, one row each, coloured dots and row text by state (in game light green, online light blue, offline grey). Click a friend to open Steam chat.
 - **Native settings page** — show friends list, show friends (all / online only / in game only), sort (status first / name first), friend count (slider 1–200, or type a number to override), status colours, show local games, click-to-focus, Steam account & sync (login / sign out / sync friend list).
 - **Place it anywhere** — works in the window list, or as a card next to the panel or an app icon tile (chosen in EdgeDock's "放在哪里").
 
@@ -46,7 +46,7 @@
 | Purple | Private profile |
 | Blue | Running on this PC |
 
-Turning off "Status colours" uses grey dots for everyone (EdgeDock fixes plugin row text colours on the host side; plugins can only colour the icons).
+Turning off "Status colours" uses grey dots and the theme's default text colour for everyone. Row text colour comes from Portside 2.12's `color` / `title_color` / `sub_color` fields (`plugin.json` carries `needs: "2.12"`).
 
 ## Install
 

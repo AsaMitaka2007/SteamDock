@@ -2,7 +2,7 @@
   "id": "steamdock",
   "name": "SteamDock",
   "author": "AsaMitaka2007",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "本机正在玩的 Steam 游戏和好友在线状态。点游戏跳到窗口，点好友打开聊天。",
   "glyph": "E7FC",
   "run": "main.ps1",
@@ -73,7 +73,7 @@
       "key": "color_mode",
       "type": "switch",
       "name": "状态配色",
-      "note": "在线/游戏中的昵称用彩色，离线用灰色。",
+      "note": "在线/游戏中的昵称用彩色，离线用灰色（需要 Portside 2.12 的行文字颜色）。",
       "default": true
     },
     {
@@ -115,5 +115,6 @@
       ],
       "default": "none"
     }
-  ]
+  ],
+  "needs": "2.12"
 }
