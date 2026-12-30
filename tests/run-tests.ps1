@@ -105,13 +105,29 @@ Check 'plugin.json sort choice has status/name' ($sortWant.type -eq 'choice' -an
 
 # Effective settings: host env values win; without a host the old state.json values still apply.
 $def = Merge-Settings $null $null
-Check 'settings defaults: online_only off' ($def['online_only'] -eq $false)
+Check 'settings defaults: seen all' ($def['seen'] -eq 'all')
 Check 'settings defaults: sort status' ($def['sort'] -eq 'status')
-$hostMap = Parse-SettingsJson '{"show_games":false,"sort":"name","online_only":true}'
+Check 'settings defaults: friend_limit 30' ($def['friend_limit'] -eq 30)
+Check 'settings defaults: color_mode on' ($def['color_mode'] -eq $true)
+$hostMap = Parse-SettingsJson '{"show_games":false,"sort":"name","seen":"playing","friend_limit":50,"color_mode":false}'
 $eff = Merge-Settings $hostMap $null
-Check 'settings from PORTSIDE_SETTINGS' ($eff['show_games'] -eq $false -and $eff['sort'] -eq 'name' -and $eff['online_only'] -eq $true -and $eff['show_friends'] -eq $true) "got=$($eff['show_games']),$($eff['sort'])"
+Check 'settings from PORTSIDE_SETTINGS' ($eff['show_games'] -eq $false -and $eff['sort'] -eq 'name' -and $eff['seen'] -eq 'playing' -and $eff['friend_limit'] -eq 50 -and $eff['color_mode'] -eq $false -and $eff['show_friends'] -eq $true) "got=$($eff['show_games']),$($eff['sort']),$($eff['seen']),$($eff['friend_limit']),$($eff['color_mode'])"
+Check 'old online_only maps to seen=online' ((Merge-Settings @{ online_only = $true } $null)['seen'] -eq 'online')
+$typed = Merge-Settings @{ friend_limit = 30; friend_limit_input = ' 77 ' } $null
+Check 'typed friend_limit overrides slider' ($typed['friend_limit'] -eq 77) "got=$($typed['friend_limit'])"
+$typedBad = Merge-Settings @{ friend_limit = 30; friend_limit_input = 'abc' } $null
+Check 'bad typed friend_limit falls back to slider' ($typedBad['friend_limit'] -eq 30) "got=$($typedBad['friend_limit'])"
 $legacy = Merge-Settings $null @{ sort = '名字优先'; show_friends = $false }
 Check 'settings from old state.json' ($legacy['sort'] -eq 'name' -and $legacy['show_friends'] -eq $false) "got=$($legacy['sort'])"
+
+# Inline dial rows: the host re-runs the script as "<key> <value>"; the key must be one of the plugin's
+# settings and the value normalised into what the view code expects.
+# Portside marks a plugin Dials if any output row has "type"; Dials plugins are forced to dock/card/app
+# and lose the window-list (list) place. No view may emit a typed row any more.
+Check 'no dial helper left in main.ps1' ($null -eq (Get-Command Row-Dial -ErrorAction SilentlyContinue))
+$pjson = Get-Content (Join-Path $Root 'plugin.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$dialKeysInDoc = @($pjson.settings | ForEach-Object { $_.key })
+Check 'dial keys all declared in plugin.json' (@($dialKeysInDoc | Where-Object { $_ -notin @('seen','sort','friend_limit','friend_limit_input','color_mode','show_friends','show_games','focus_window','account_action') }).Count -eq 0) "missing=$(@($dialKeysInDoc | Where-Object { $_ -notin @('seen','sort','friend_limit','friend_limit_input','color_mode','show_friends','show_games','focus_window','account_action') }) -join ',')"
 
 # EdgeDock resolves a row's icon relative to the plugin folder (Plugins.cs Inside(dir, name)).
 $ri = Row 'x' 's' 'green.png'

@@ -2,8 +2,9 @@
 # Run once while developing; the PNGs are shipped with the plugin so the plugin itself has no build step.
 #
 # EdgeDock draws a row's icon at 16 px inside Ui.Img(24); a 22 px antialiased disc in a thin colour on a
-# dark panel is almost invisible, so the dots are solid, fully saturated, ringed in white and drawn at
-# 32 px so the downscale keeps the edge.
+# dark panel is almost invisible, so the dots are solid, fully saturated and drawn at 64 px so the
+# downscale to 16 px keeps a clean edge. No ring: the colour itself is the signal on both themes, and a
+# ring made the dot look larger and added a grey outline on light panels.
 Add-Type -AssemblyName System.Drawing
 $dir = Join-Path $PSScriptRoot 'icons'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -17,17 +18,13 @@ $colors = @{
     blue   = '#4DA6FF'   # playing on this PC
 }
 foreach ($k in $colors.Keys) {
-    $bmp = New-Object System.Drawing.Bitmap 32, 32
+    $bmp = New-Object System.Drawing.Bitmap 64, 64
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.Clear([System.Drawing.Color]::Transparent)
     $c = [System.Drawing.ColorTranslator]::FromHtml($colors[$k])
-    # white ring, then the colour: the ring keeps the dot readable on both light and dark panels
-    $ring = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)
-    $g.FillEllipse($ring, 2, 2, 28, 28)
-    $ring.Dispose()
     $b = New-Object System.Drawing.SolidBrush $c
-    $g.FillEllipse($b, 5, 5, 22, 22)
+    $g.FillEllipse($b, 10, 10, 44, 44)
     $b.Dispose(); $g.Dispose()
     $bmp.Save((Join-Path $dir "$k.png"), [System.Drawing.Imaging.ImageFormat]::Png)
     $bmp.Dispose()

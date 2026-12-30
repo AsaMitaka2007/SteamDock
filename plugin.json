@@ -2,7 +2,7 @@
   "id": "steamdock",
   "name": "SteamDock",
   "author": "AsaMitaka2007",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "本机正在玩的 Steam 游戏和好友在线状态。点游戏跳到窗口，点好友打开聊天。",
   "glyph": "E7FC",
   "run": "main.ps1",
@@ -18,11 +18,24 @@
       "default": true
     },
     {
-      "key": "online_only",
-      "type": "switch",
-      "name": "只显示在线好友",
-      "note": "关掉后离线好友也会列出来（灰点）。",
-      "default": false
+      "key": "seen",
+      "type": "choice",
+      "name": "显示好友",
+      "options": [
+        {
+          "value": "all",
+          "name": "全部"
+        },
+        {
+          "value": "online",
+          "name": "只在线"
+        },
+        {
+          "value": "playing",
+          "name": "只游戏中"
+        }
+      ],
+      "default": "all"
     },
     {
       "key": "sort",
@@ -41,6 +54,29 @@
       "default": "status"
     },
     {
+      "key": "friend_limit",
+      "type": "number",
+      "name": "好友显示数量",
+      "note": "拖动调节，1–200；越大列表越长。",
+      "min": 1,
+      "max": 200,
+      "unit": "人"
+    },
+    {
+      "key": "friend_limit_input",
+      "type": "text",
+      "name": "好友显示数量（手输）",
+      "note": "填 1–200 的整数；留空则用上面的滑块。",
+      "default": ""
+    },
+    {
+      "key": "color_mode",
+      "type": "switch",
+      "name": "状态配色",
+      "note": "在线/游戏中的昵称用彩色，离线用灰色。",
+      "default": true
+    },
+    {
       "key": "show_games",
       "type": "switch",
       "name": "显示本机游戏",
@@ -53,6 +89,31 @@
       "name": "点游戏时切到窗口",
       "note": "关掉后点击运行中的游戏改用 Steam 打开。",
       "default": true
+    },
+    {
+      "key": "account_action",
+      "type": "choice",
+      "name": "Steam 账号与同步",
+      "note": "选一次就执行一次：登录 / 断开 / 同步好友列表。",
+      "options": [
+        {
+          "value": "none",
+          "name": "无操作"
+        },
+        {
+          "value": "login",
+          "name": "登录 Steam"
+        },
+        {
+          "value": "logout",
+          "name": "断开账号"
+        },
+        {
+          "value": "sync",
+          "name": "同步好友列表"
+        }
+      ],
+      "default": "none"
     }
   ]
 }

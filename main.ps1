@@ -61,11 +61,15 @@ function Account-Save($a) {
 # chosen values to each run as JSON in PORTSIDE_SETTINGS. Older hosts do not set it; the plugin then
 # keeps its own row-based settings view and state.json switches as before.
 $script:DefaultSettings = @{
-    show_friends = $true
-    show_games   = $true
-    online_only  = $false
-    focus_window = $true
-    sort         = 'status'
+    show_friends  = $true
+    show_games    = $true
+    seen          = 'all'
+    sort          = 'status'
+    friend_limit  = 30
+    friend_limit_input = ''
+    color_mode    = $true
+    focus_window  = $true
+    account_action = 'none'
 }
 
 function Parse-SettingsJson([string]$json) {
@@ -92,11 +96,32 @@ function Merge-Settings($hostMap, $saved) {
             if ($saved.ContainsKey($k) -and $null -ne $saved[$k]) { $eff[$k] = $saved[$k] }
         }
     }
-    foreach ($k in @('show_friends', 'show_games', 'online_only', 'focus_window')) { $eff[$k] = [bool]$eff[$k] }
+    foreach ($k in @('show_friends', 'show_games', 'focus_window')) { $eff[$k] = [bool]$eff[$k] }
     $sort = [string]$eff['sort']
     if ($sort -eq '名字优先') { $sort = 'name' } elseif ($sort -eq '状态优先') { $sort = 'status' }
     if ($sort -ne 'name' -and $sort -ne 'status') { $sort = 'status' }
     $eff['sort'] = $sort
+    # seen: all | online | playing. old online_only boolean maps to online.
+    $seen = [string]$eff['seen']
+    if ($seen -notin @('all', 'online', 'playing')) { $seen = 'all' }
+    $legacy = $null
+    if ($null -ne $hostMap -and $hostMap.ContainsKey('online_only')) { $legacy = $hostMap['online_only'] }
+    elseif ($saved -and $saved.ContainsKey('online_only')) { $legacy = $saved['online_only'] }
+    if ($null -ne $legacy -and [bool]$legacy) { $seen = 'online' }
+    $eff['seen'] = $seen
+    # friend_limit: 1..200, 0 = show all (the plugin defaults to 30 so a big list does not fill the panel)
+    $lim = 0
+    [int]::TryParse([string]$eff['friend_limit'], [ref]$lim) | Out-Null
+    # A manual number typed in "好友显示数量（手输）" overrides the slider when it is a valid 1..200.
+    $typed = 0
+    if ([int]::TryParse(([string]$eff['friend_limit_input']).Trim(), [ref]$typed) -and $typed -ge 1 -and $typed -le 200) { $lim = $typed }
+    if ($lim -lt 0) { $lim = 0 }
+    if ($lim -gt 200) { $lim = 200 }
+    $eff['friend_limit'] = $lim
+    $eff['friend_limit_input'] = [string]$eff['friend_limit_input']
+    $cm = $eff['color_mode']
+    if ($cm -is [bool]) { $eff['color_mode'] = $cm }
+    else { $eff['color_mode'] = ([string]$cm -notin @('off', 'false', '0', '')) }
     return $eff
 }
 
@@ -588,9 +613,10 @@ function Refresh-Persona($acct) {
     }
 }
 
-# The in-plugin "settings" view becomes "account & sync" when the host already draws the feature toggles.
-function Settings-Name { if ($script:HasHostSettings) { return '账号与同步' } else { return '设置' } }
-function Settings-NavRow { return (Row (Settings-Name) $null $null 'E713' $null @('view', 'settings') 'v_settings') }
+# With a host that renders plugin.json "settings" the in-plugin settings view is not needed at all:
+# everything (toggles, account, sync) lives in EdgeDock's Plugins page. Older hosts get the row view.
+function Settings-Name { return '设置' }
+function Settings-NavRow { if ($script:HasHostSettings) { return $null } else { return (Row (Settings-Name) $null $null 'E713' $null @('view', 'settings') 'v_settings') } }
 
 function Friends-View($s) {
     $rows = @()
@@ -614,10 +640,15 @@ function Friends-View($s) {
     $players = @()
     if ($ids.Count -gt 0) { $players = @(Fetch-Players $ids $acct['api_key']) }
 
+    # No inline controls here: Portside treats any plugin that emits a row with type/key (sliders, switches,
+    # choices) as a "dials" plugin and then refuses to place it in the window list ("list"); the filter,
+    # sort and count live in the native Plugins settings page (plugin.json -> settings) instead.
+
     if ($players.Count -gt 0) {
-        $onlineOnly = On $s 'online_only'
+        $only = [string](Setting $s 'seen' 'all')
         $byName = ((Setting $s 'sort' 'status') -eq 'name')
-        if ($onlineOnly) { $players = @($players | Where-Object { [int]$_.personastate -ne 0 }) }
+        if ($only -eq 'online') { $players = @($players | Where-Object { [int]$_.personastate -ne 0 }) }
+        elseif ($only -eq 'playing') { $players = @($players | Where-Object { $_.gameid -and "$($_.gameid)" -ne '0' }) }
         if ($byName) {
             $sorted = $players | Sort-Object @{ Expression = { [int]$_.personastate -eq 0 } }, @{ Expression = { [string]$_.personaname } }
         } else {
@@ -626,18 +657,28 @@ function Friends-View($s) {
                 @{ Expression = { if ($_.gameid -and "$($_.gameid)" -ne '0') { 0 } else { 1 } } }, `
                 @{ Expression = { [string]$_.personaname } }
         }
+        $sorted = @($sorted)
+        $limit = [int](Setting $s 'friend_limit' 30)
+        $total = $sorted.Count
+        if ($limit -gt 0 -and $sorted.Count -gt $limit) { $sorted = @($sorted[0..($limit - 1)]) }
+        $colored = [bool](Setting $s 'color_mode' $true)
         foreach ($p in $sorted) {
-            $icon = $script:StatusColor[(Status-Key $p)]
+            $key = Status-Key $p
+            $icon = if ($colored) { $script:StatusColor[$key] } else { 'gray.png' }
             $sub = Playing-Text $p
             if (-not $sub) { $sub = Status-Text $p }
             if ([int]$p.personastate -eq 0 -and $p.lastlogoff) { $sub = '离线 · ' + (Ago ([long]$p.lastlogoff)) }
             # colour first, and the state in words in the sub as well: the row is readable even if the
             # icon file cannot be loaded at all. Only "open" here - EdgeDock lets "run" win over "open",
             # so giving both made the click re-run the script instead of opening the chat window.
-            $rows += Row ([string]$p.personaname) $sub $icon $null "steam://friends/message/$($p.steamid)" 
+            $rows += Row ([string]$p.personaname) $sub $icon $null "steam://friends/message/$($p.steamid)"
+        }
+        if ($limit -gt 0 -and $total -gt $limit) {
+            # lock glyph instead of a sentence: the count is capped in the Plugins settings page
+            $rows += Row ("还有 $($total - $limit) 个好友") $null $null 'E72E'
         }
     }
-    if ($rows.Count -eq 0) {
+    if ($players.Count -eq 0) {
         if ($ids.Count -eq 0) {
             $bad = ($script:LastHttpError -match '403|401|Forbidden|Unauthorized')
             $why = if ($bad) { 'API Key 不对' } elseif ($script:LastHttpError) { '好友列表读不到' } else { '还没有好友列表' }
@@ -691,43 +732,47 @@ function Games-View($s) {
 }
 
 function Settings-View($s) {
+    # With a native-settings host there is no separate in-plugin settings page any more: all toggles and
+    # the account/sync actions live in EdgeDock's Plugins page. Kept for old hosts only.
+    if ($script:HasHostSettings) { return (Home-View $s) }
     $rows = @()
-    if (-not $script:HasHostSettings) {
-        # Older hosts: the toggles live here because they do not read plugin.json "settings".
-        $rows += Row '好友列表' $null $null $null
-        $rows += Row '显示好友列表' $(if (On $s 'show_friends') { '开' } else { '关' }) $(if (On $s 'show_friends') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'show_friends', $(if (On $s 'show_friends') { 'off' } else { 'on' })) 'set_show_friends'
-        $rows += Row '只显示在线好友' $(if (On $s 'online_only') { '开' } else { '关' }) $(if (On $s 'online_only') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'online_only', $(if (On $s 'online_only') { 'off' } else { 'on' })) 'set_online_only'
-        $sortNow = [string](Setting $s 'sort' 'status')
-        $rows += Row '好友列表排序' $(if ($sortNow -eq 'name') { '名字优先' } else { '状态优先' }) $null 'E8CB' $null @('set', 'sort', $(if ($sortNow -eq 'name') { 'status' } else { 'name' })) 'set_sort'
+    $rows += Row '好友列表' $null $null $null
+    $rows += Row '显示好友列表' $(if (On $s 'show_friends') { '开' } else { '关' }) $(if (On $s 'show_friends') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'show_friends', $(if (On $s 'show_friends') { 'off' } else { 'on' })) 'set_show_friends'
+    $rows += Row '只显示在线好友' $(if (On $s 'online_only') { '开' } else { '关' }) $(if (On $s 'online_only') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'online_only', $(if (On $s 'online_only') { 'off' } else { 'on' })) 'set_online_only'
+    $sortNow = [string](Setting $s 'sort' 'status')
+    $rows += Row '好友列表排序' $(if ($sortNow -eq 'name') { '名字优先' } else { '状态优先' }) $null 'E8CB' $null @('set', 'sort', $(if ($sortNow -eq 'name') { 'status' } else { 'name' })) 'set_sort'
 
-        $rows += Row '本机游戏' $null $null $null
-        $rows += Row '显示本机游戏' $(if (On $s 'show_games') { '开' } else { '关' }) $(if (On $s 'show_games') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'show_games', $(if (On $s 'show_games') { 'off' } else { 'on' })) 'set_show_games'
-        $rows += Row '点游戏时跳到窗口' $(if (On $s 'focus_window') { '开' } else { '关' }) $(if (On $s 'focus_window') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'focus_window', $(if (On $s 'focus_window') { 'off' } else { 'on' })) 'set_focus'
-    } else {
-        $rows += Row '功能开关' 'EdgeDock 设置 → 插件 → SteamDock · 设置' $null 'E713'
-    }
+    $rows += Row '本机游戏' $null $null $null
+    $rows += Row '显示本机游戏' $(if (On $s 'show_games') { '开' } else { '关' }) $(if (On $s 'show_games') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'show_games', $(if (On $s 'show_games') { 'off' } else { 'on' })) 'set_show_games'
+    $rows += Row '点游戏时跳到窗口' $(if (On $s 'focus_window') { '开' } else { '关' }) $(if (On $s 'focus_window') { 'green.png' } else { 'gray.png' }) $null $null @('set', 'focus_window', $(if (On $s 'focus_window') { 'off' } else { 'on' })) 'set_focus'
 
     $rows += Row 'Steam 账号' $null $null $null
+    $rows += Account-Rows
+    $rows += Row '提示' $null $null $null
+    $rows += Row '点好友打开聊天' '走 Steam 好友聊天窗口' $null 'E8F2'
+    $rows += Row '返回' $null $null 'E72C' $null @('view', 'home') 'back'
+    return $rows
+}
+
+# Account / API key / sync rows shared by the old settings view and the account view.
+function Account-Rows {
+    $out = @()
     $acct = Account-Load
     Refresh-Persona $acct
     if ($acct['persona'] -or $acct['steamid']) {
         $who = if ($acct['persona']) { [string]$acct['persona'] } else { [string]$acct['steamid'] }
-        $rows += Row ("已连接：" + $who) '点一下断开' $null 'E8D7' $null @('logout') 'logout'
+        $out += Row ("已连接：" + $who) '点一下断开' $null 'E8D7' $null @('logout') 'logout'
     } else {
-        $rows += Row '连接 Steam 账号' '在浏览器里登录' $null 'E72E' $null @('login') 'login'
+        $out += Row '连接 Steam 账号' '在浏览器里登录' $null 'E72E' $null @('login') 'login'
     }
     if ($acct['api_key']) {
-        $rows += Row 'Steam Web API Key' '已设置' 'green.png' $null 'https://steamcommunity.com/dev/apikey' $null 'apikey_hint'
+        $out += Row 'Steam Web API Key' '已设置' 'green.png' $null 'https://steamcommunity.com/dev/apikey' $null 'apikey_hint'
     } else {
-        $rows += Row 'Steam Web API Key' '还没设置 · 去申请' 'yellow.png' $null 'https://steamcommunity.com/dev/apikey' $null 'apikey_hint'
-        $rows += Row '把 API Key 存进 secrets.json' '见插件文件夹里的 README' $null 'E70F' (Join-Path $PSScriptRoot 'README.md') $null 'apikey_file'
+        $out += Row 'Steam Web API Key' '还没设置 · 去申请' 'yellow.png' $null 'https://steamcommunity.com/dev/apikey' $null 'apikey_hint'
+        $out += Row '把 API Key 存进 secrets.json' '见插件文件夹里的 README' $null 'E70F' (Join-Path $PSScriptRoot 'README.md') $null 'apikey_file'
     }
-    if ($acct['steamid'] -and $acct['api_key']) { $rows += Row '同步好友列表' $null $null 'E72C' $null @('sync') 'sync' }
-
-    $rows += Row '提示' $null $null $null
-    $rows += Row '点好友打开聊天' '走 Steam 好友聊天窗口' $null 'E8F2'
-    $rows += Row '返回' $null $null 'E72B' $null @('view', 'home') 'back'
-    return $rows
+    if ($acct['steamid'] -and $acct['api_key']) { $out += Row '同步好友列表' $null $null 'E72C' $null @('sync') 'sync' }
+    return $out
 }
 
 function Home-View($s) {
@@ -739,13 +784,43 @@ function Home-View($s) {
         if ($script:HasHostSettings) { $rows += Row '清单都关掉了' '在 EdgeDock 的插件设置里打开' $null 'E713' $null $null 'v_none' }
         else { $rows += Row '清单都关掉了' '在设置里打开' $null 'E713' $null @('view', 'settings') 'v_none' }
     }
-    $rows += Settings-NavRow
+    $nav = Settings-NavRow
+    if ($nav) { $rows += $nav }
+    # On a native-settings host the account block is in the same place as the toggles: the EdgeDock
+    # Plugins page, so the panel keeps just the two lists.
     return $rows
 }
 
 # ---------------------------------------------------------------- actions
 
 if (-not $script:LoadOnly) {
+# Settings values from Portside's Plugins page are passed in PORTSIDE_SETTINGS; when the user changes one
+# the host re-runs the script (it may also pass "<key> <value>" as arguments). We save any of our setting
+# keys into state.json so the old-host fallback sees the same value. account_action is one-shot: login /
+# logout / sync run once per change, tracked by last_action in state.json.
+$dialKeys = @('seen', 'sort', 'friend_limit', 'friend_limit_input', 'color_mode', 'show_friends', 'show_games', 'focus_window', 'account_action')
+if ($act -eq 'account_action') {
+    $choice = if ($p1) { $p1 } else { 'none' }
+    if ($choice -ne 'none' -and $saved['last_action'] -ne $choice) {
+        $saved['last_action'] = $choice
+        Save-State $saved
+        $script:PendingAccountAction = $choice
+    }
+    # keep the choice as is for display; the action block below picks it up
+}
+if ($dialKeys -contains $act) {
+    $val = $p1
+    if ($act -eq 'friend_limit') {
+        $n = 30; [int]::TryParse($val, [ref]$n) | Out-Null
+        if ($n -lt 1) { $n = 1 } elseif ($n -gt 200) { $n = 200 }
+        $val = $n
+    }
+    $saved[$act] = $val; Save-State $saved
+    # the host's own PORTSIDE_SETTINGS was already built before this run; keep the new value on top of it
+    if ($script:HostSettings) { $script:HostSettings[$act] = $val }
+    $st = Merge-Settings $script:HostSettings $saved
+}
+if ($script:PendingAccountAction) { $act = $script:PendingAccountAction }
 switch ($act) {
     'view' {
         $v = if ($p1) { $p1 } else { 'home' }
@@ -768,11 +843,11 @@ switch ($act) {
             $ids = @(Fetch-FriendIds $acct['api_key'] $acct['steamid'])
             if ($ids.Count -gt 0) { Save-Friends ([pscustomobject]@{ steamids = $ids; at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }) }
         }
-        $view = 'settings'
+        $view = if ($script:HasHostSettings) { 'home' } else { 'settings' }
     }
     'login' {
         $u = Login-Start
-        $view = if ($u) { 'friends' } else { 'settings' }
+        $view = if ($u -and $script:HasHostSettings) { 'home' } elseif ($u) { 'friends' } else { 'settings' }
     }
     'logout' {
         foreach ($f in @('friends.json')) {
@@ -782,7 +857,7 @@ switch ($act) {
         # a marker instead of just deleting account.json: otherwise the local account found on disk
         # would be picked up again on the very next draw and "断开" would look like it did nothing
         Account-Save @{ signed_out = $true }
-        $view = 'settings'
+        $view = if ($script:HasHostSettings) { 'home' } else { 'settings' }
     }
     'friend' {
         # steam://friends/message/<id> opens the chat window, there is no state to change
@@ -849,4 +924,6 @@ switch ($view) {
     default   { $out = @(Home-View $st) }
 }
 
-Emit $out
+# A helper that returns nothing (e.g. Settings-NavRow on a native-settings host) must not leave an
+# empty slot in the JSON array: EdgeDock's reader would skip it but a null row is still noise.
+Emit @($out | Where-Object { $null -ne $_ })
